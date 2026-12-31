@@ -1093,6 +1093,15 @@ namespace AntigravityRPC
                 if (proj == cleanTitle || (cleanTitle.Length >= 4 && proj.StartsWith(cleanTitle, StringComparison.Ordinal)))
                 {
                     bool isIdleProj = GetLastChatOrAgentActivityAgeMinutes(null) >= IdleThresholdMinutes;
+                    if (isIdleProj && !showProj)
+                    {
+                        return new ActivityInfo
+                        {
+                            Details = "Idling...",
+                            State = null,
+                            LargeImage = ImgSleep
+                        };
+                    }
                     return new ActivityInfo
                     {
                         Details = showProj ? ("Project: " + Truncate(proj, 110)) : "Working on a project",
@@ -1137,10 +1146,15 @@ namespace AntigravityRPC
                     details = "Chat: " + Truncate(matched.Title, 110);
                     state = isIdle ? "Idling..." : "Active Session";
                 }
+                else if (isIdle)
+                {
+                    details = "Idling...";
+                    state = null;
+                }
                 else
                 {
                     details = "Working on a project";
-                    state = isIdle ? "Idling..." : "Active Session";
+                    state = "Active Session";
                 }
 
                 return new ActivityInfo
@@ -1153,11 +1167,20 @@ namespace AntigravityRPC
 
             // 4. Fallback
             bool isIdleFallback = GetLastChatOrAgentActivityAgeMinutes(null) >= IdleThresholdMinutes;
+            if (isIdleFallback)
+            {
+                return new ActivityInfo
+                {
+                    Details = "Idling...",
+                    State = null,
+                    LargeImage = ImgSleep
+                };
+            }
             return new ActivityInfo
             {
                 Details = "Working on a project",
-                State = isIdleFallback ? "Idling..." : "Active Session",
-                LargeImage = isIdleFallback ? ImgSleep : ImgWork
+                State = "Active Session",
+                LargeImage = ImgWork
             };
         }
 
@@ -1221,11 +1244,15 @@ namespace AntigravityRPC
 
                 if (key != lastKey || elapsed >= 60.0)
                 {
+                    string statePart = string.IsNullOrEmpty(act.State)
+                        ? ""
+                        : (",\"state\":\"" + JsonEscape(act.State) + "\"");
+
                     string payload =
                         "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + myPid +
-                        ",\"activity\":{\"details\":\"" + JsonEscape(act.Details) +
-                        "\",\"state\":\"" + JsonEscape(act.State) +
-                        "\",\"timestamps\":{\"start\":" + _startUnix +
+                        ",\"activity\":{\"details\":\"" + JsonEscape(act.Details) + "\"" +
+                        statePart +
+                        ",\"timestamps\":{\"start\":" + _startUnix +
                         "},\"assets\":{\"large_image\":\"" + JsonEscape(act.LargeImage) +
                         "\",\"large_text\":\"Google Antigravity\"},\"instance\":false}},\"nonce\":\"" +
                         Guid.NewGuid().ToString() + "\"}";
