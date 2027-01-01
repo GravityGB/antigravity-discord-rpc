@@ -377,6 +377,27 @@ namespace AntigravityRPC
         private NamedPipeClientStream _pipe;
         private long _startUnix;
 
+        private bool _sessionInitialized = false;
+        private DateTime _lastUserActivityTime = DateTime.Now;
+        private uint _lastInputTick = 0;
+        private string _lastRawTitle = null;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LASTINPUTINFO
+        {
+            public uint cbSize;
+            public uint dwTime;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
         public bool RpcEnabled { get { return _rpcEnabled; } }
         public bool ShowProjectName { get { return _showProjectName; } }
         public bool ShowConversationName { get { return _showConversationName; } }
@@ -1033,6 +1054,58 @@ namespace AntigravityRPC
             return latest;
         }
 
+        private void UpdateUserActivity(Process[] agyProcs, string rawTitle)
+        {
+            LASTINPUTINFO lii = new LASTINPUTINFO();
+            lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+            bool gotInput = GetLastInputInfo(ref lii);
+
+            if (!_sessionInitialized)
+            {
+                _sessionInitialized = true;
+                _lastUserActivityTime = DateTime.Now;
+                _lastRawTitle = rawTitle;
+                if (gotInput) _lastInputTick = lii.dwTime;
+                return;
+            }
+
+            if (_lastRawTitle != null && rawTitle != _lastRawTitle)
+            {
+                _lastUserActivityTime = DateTime.Now;
+            }
+            _lastRawTitle = rawTitle;
+
+            if (gotInput && lii.dwTime != _lastInputTick)
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    uint fgPid;
+                    GetWindowThreadProcessId(fg, out fgPid);
+                    foreach (Process p in agyProcs)
+                    {
+                        try
+                        {
+                            if ((uint)p.Id == fgPid)
+                            {
+                                _lastUserActivityTime = DateTime.Now;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                _lastInputTick = lii.dwTime;
+            }
+        }
+
+        private bool IsIdle(string focusedConvId, double thresholdMinutes)
+        {
+            double userAge = (DateTime.Now - _lastUserActivityTime).TotalMinutes;
+            double chatAge = GetLastChatOrAgentActivityAgeMinutes(focusedConvId);
+            return Math.Min(userAge, chatAge) >= thresholdMinutes;
+        }
+
         private ActivityInfo DetectActivity(Process[] agyProcs)
         {
             const double IdleThresholdMinutes = 5.0;
@@ -1053,6 +1126,8 @@ namespace AntigravityRPC
                 catch { }
             }
 
+            UpdateUserActivity(agyProcs, rawTitle);
+
             string cleanTitle = Regex.Replace(rawTitle, @"\s+[-—]\s+Antigravity$", "").Trim();
             if (cleanTitle.EndsWith("..."))
             {
@@ -1064,7 +1139,7 @@ namespace AntigravityRPC
                 cleanTitle == "Antigravity" || cleanTitle == "Home" ||
                 cleanTitle == "New Chat" || cleanTitle == "New chat")
             {
-                bool isIdleHome = GetLastChatOrAgentActivityAgeMinutes(null) >= IdleThresholdMinutes;
+                bool isIdleHome = IsIdle(null, IdleThresholdMinutes);
                 return new ActivityInfo
                 {
                     Details = "On Home Screen",
@@ -1076,7 +1151,7 @@ namespace AntigravityRPC
             if (cleanTitle == "Settings" || cleanTitle == "Customizations" ||
                 cleanTitle == "Plugins" || cleanTitle == "Marketplace" || cleanTitle == "Extensions")
             {
-                bool isIdleSettings = GetLastChatOrAgentActivityAgeMinutes(null) >= IdleThresholdMinutes;
+                bool isIdleSettings = IsIdle(null, IdleThresholdMinutes);
                 return new ActivityInfo
                 {
                     Details = "Configuring Antigravity",
@@ -1092,7 +1167,7 @@ namespace AntigravityRPC
             {
                 if (proj == cleanTitle || (cleanTitle.Length >= 4 && proj.StartsWith(cleanTitle, StringComparison.Ordinal)))
                 {
-                    bool isIdleProj = GetLastChatOrAgentActivityAgeMinutes(null) >= IdleThresholdMinutes;
+                    bool isIdleProj = IsIdle(null, IdleThresholdMinutes);
                     if (isIdleProj && !showProj)
                     {
                         return new ActivityInfo
@@ -1124,7 +1199,7 @@ namespace AntigravityRPC
 
             if (matched != null)
             {
-                bool isIdle = GetLastChatOrAgentActivityAgeMinutes(matched.Id) >= IdleThresholdMinutes;
+                bool isIdle = IsIdle(matched.Id, IdleThresholdMinutes);
                 string projName = GetProjectForConversation(matched.Id, projectsMap);
                 bool hasProj = !string.IsNullOrEmpty(projName);
 
@@ -1166,7 +1241,7 @@ namespace AntigravityRPC
             }
 
             // 4. Fallback
-            bool isIdleFallback = GetLastChatOrAgentActivityAgeMinutes(null) >= IdleThresholdMinutes;
+            bool isIdleFallback = IsIdle(null, IdleThresholdMinutes);
             if (isIdleFallback)
             {
                 return new ActivityInfo
@@ -1210,6 +1285,8 @@ namespace AntigravityRPC
                 Process[] agyProcs = Process.GetProcessesByName("Antigravity");
                 if (agyProcs.Length == 0)
                 {
+                    _sessionInitialized = false;
+                    _lastRawTitle = null;
                     if (_pipe != null)
                     {
                         ClosePipe();

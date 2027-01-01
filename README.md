@@ -17,8 +17,8 @@ Built as a native `.NET Framework` Windows GUI app (`WinExe`), it runs completel
   - Right-click the tray icon anytime for a quick context menu.
 - **Live Project Rename Detection:** Automatically picks up newly created or renamed Antigravity projects without restarting.
 - **Smart Activity & Idle Detection:**
-  - Shows **`Active Session`** whenever there is user chat or AI agent activity.
-  - Automatically switches to **`Idling...`** (with a custom sleeping animation) after **5 minutes** of inactivity across conversations and projects.
+  - Tracks live typing/interaction inside Antigravity as well as user chat and AI agent activity, so Home Screen and active sessions never prematurely show `Idling...`.
+  - Automatically switches to **`Idling...`** (with a custom sleeping animation) after **5 minutes** of inactivity across all views.
 - **Zero External Dependencies:** Compiles in ~1 second using Windows' built-in C# compiler (`csc.exe`) — no Node.js, Python, or Visual Studio required.
 
 ## Requirements
