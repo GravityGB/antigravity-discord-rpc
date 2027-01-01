@@ -910,6 +910,49 @@ namespace AntigravityRPC
             return list;
         }
 
+        private string ScanFileForProject(string filePath, Dictionary<string, string> projectsMap, out bool sawOutside)
+        {
+            sawOutside = false;
+            if (!File.Exists(filePath)) return null;
+
+            try
+            {
+                byte[] buf;
+                using (FileStream fs = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    int readLen = (int)Math.Min(524288L, fs.Length);
+                    buf = new byte[readLen];
+                    fs.Read(buf, 0, readLen);
+                }
+                string txt = Encoding.ASCII.GetString(buf);
+                int bestIdx = int.MaxValue;
+                string bestProjectId = "";
+
+                int outsideIdx = txt.IndexOf("outside-of-project", StringComparison.Ordinal);
+                if (outsideIdx >= 0)
+                {
+                    bestIdx = outsideIdx;
+                    sawOutside = true;
+                }
+
+                foreach (KeyValuePair<string, string> kv in projectsMap)
+                {
+                    int idx = txt.IndexOf(kv.Key, StringComparison.Ordinal);
+                    if (idx >= 0 && idx < bestIdx)
+                    {
+                        bestIdx = idx;
+                        bestProjectId = kv.Key;
+                    }
+                }
+
+                return string.IsNullOrEmpty(bestProjectId) ? null : bestProjectId;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private string GetProjectForConversation(string convId, Dictionary<string, string> projectsMap)
         {
             if (string.IsNullOrEmpty(convId) || projectsMap.Count == 0) return null;
@@ -924,47 +967,28 @@ namespace AntigravityRPC
             }
 
             string dbPath = Path.Combine(_userProfile, @".gemini\antigravity\conversations\" + convId + ".db");
-            if (!File.Exists(dbPath)) return null;
+            string walPath = dbPath + "-wal";
 
-            try
+            bool sawOutsideDb;
+            string bestProjectId = ScanFileForProject(dbPath, projectsMap, out sawOutsideDb);
+            bool sawOutsideWal = false;
+            if (string.IsNullOrEmpty(bestProjectId) && !sawOutsideDb)
             {
-                byte[] buf;
-                using (FileStream fs = File.Open(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                {
-                    int readLen = (int)Math.Min(524288L, fs.Length);
-                    buf = new byte[readLen];
-                    fs.Read(buf, 0, readLen);
-                }
-                string txt = Encoding.ASCII.GetString(buf);
-                int bestIdx = int.MaxValue;
-                string bestProjectId = "";
+                bestProjectId = ScanFileForProject(walPath, projectsMap, out sawOutsideWal);
+            }
 
-                int outsideIdx = txt.IndexOf("outside-of-project", StringComparison.Ordinal);
-                if (outsideIdx >= 0)
-                {
-                    bestIdx = outsideIdx;
-                    bestProjectId = "";
-                }
-
-                foreach (KeyValuePair<string, string> kv in projectsMap)
-                {
-                    int idx = txt.IndexOf(kv.Key, StringComparison.Ordinal);
-                    if (idx >= 0 && idx < bestIdx)
-                    {
-                        bestIdx = idx;
-                        bestProjectId = kv.Key;
-                    }
-                }
-
+            if (!string.IsNullOrEmpty(bestProjectId))
+            {
                 _convProjectIdCache[convId] = bestProjectId;
-                if (string.IsNullOrEmpty(bestProjectId)) return null;
                 string resolvedName;
                 return projectsMap.TryGetValue(bestProjectId, out resolvedName) ? resolvedName : null;
             }
-            catch
+
+            if (sawOutsideDb || sawOutsideWal)
             {
-                return null;
+                _convProjectIdCache[convId] = "";
             }
+            return null;
         }
 
         private double GetLastChatOrAgentActivityAgeMinutes(string focusedConvId)
@@ -1128,11 +1152,20 @@ namespace AntigravityRPC
 
             UpdateUserActivity(agyProcs, rawTitle);
 
-            string cleanTitle = Regex.Replace(rawTitle, @"\s+[-—]\s+Antigravity$", "").Trim();
+            string cleanTitle = rawTitle.Trim();
             if (cleanTitle.EndsWith("..."))
             {
-                cleanTitle = cleanTitle.Substring(0, cleanTitle.Length - 3).Trim();
+                cleanTitle = cleanTitle.Substring(0, cleanTitle.Length - 3).TrimEnd();
             }
+            else if (cleanTitle.EndsWith("\u2026"))
+            {
+                cleanTitle = cleanTitle.Substring(0, cleanTitle.Length - 1).TrimEnd();
+            }
+            cleanTitle = Regex.Replace(
+                cleanTitle,
+                @"\s+[-—](?:\s*(?:A(?:n(?:t(?:i(?:g(?:r(?:a(?:v(?:i(?:t(?:y)?)?)?)?)?)?)?)?)?)?)?)?$",
+                ""
+            ).Trim();
 
             // 1. Special app screens
             if (string.IsNullOrEmpty(cleanTitle) ||
@@ -1191,7 +1224,10 @@ namespace AntigravityRPC
             ConvAnnotation matched = null;
             foreach (ConvAnnotation a in annotations)
             {
-                if (a.Title == cleanTitle || (cleanTitle.Length >= 6 && a.Title.StartsWith(cleanTitle, StringComparison.Ordinal)))
+                if (a.Title == cleanTitle ||
+                    (cleanTitle.Length >= 6 && a.Title.StartsWith(cleanTitle, StringComparison.Ordinal)) ||
+                    cleanTitle.StartsWith(a.Title + " -", StringComparison.Ordinal) ||
+                    cleanTitle.StartsWith(a.Title + " —", StringComparison.Ordinal))
                 {
                     if (matched == null || a.ViewSec > matched.ViewSec) matched = a;
                 }
