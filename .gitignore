@@ -1,7 +1,8 @@
+# Runtime generated files
 rpc.log
 settings.ini
-*.log
+rust/rpc.log
+rust/settings.ini
+rust/target/
+releases/
 *.tmp
-*.bak
-.DS_Store
-Thumbs.db

@@ -1,0 +1,19 @@
+[package]
+name = "antigravity-discord-rpc"
+version = "1.1.0"
+edition = "2021"
+description = "Lightweight, zero-dependency Discord Rich Presence system tray app for Google Antigravity on Windows (Rust Edition)"
+license = "MIT"
+
+[[bin]]
+name = "AntigravityRPC-Rust"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
